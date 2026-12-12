@@ -49,10 +49,17 @@ namespace VoiceAuth.Service
             {
                 _shutdownEvent = new ManualResetEvent(false);
 
-                // Initialize Pre-Logon WASAPI Audio Ingestion
+                // Initialize Pre-Logon WASAPI Audio Ingestion (non-fatal at early boot so Named Pipe always starts)
                 _audioCapture = new AudioSessionCapture();
                 _audioCapture.OnLogMessage += Log;
-                _audioCapture.SelectCaptureDevice();
+                try
+                {
+                    _audioCapture.SelectCaptureDevice();
+                }
+                catch (Exception audioEx)
+                {
+                    Log("Deferred WASAPI device selection during boot: " + audioEx.Message);
+                }
 
                 // Initialize Named Pipe IPC Server
                 _pipeServer = new NamedPipeServer(NamedPipeServer.DefaultPipeName, ProcessCommand);
@@ -470,7 +477,7 @@ namespace VoiceAuth.Service
                         {
                             pcmStream.Write(chunk, 0, chunk.Length);
                         }
-                        if (rms >= 0.012)
+                        if (rms >= 0.003)
                         {
                             long tick = Environment.TickCount & 0x7FFFFFFF;
                             if (!speechDetected)
@@ -487,6 +494,10 @@ namespace VoiceAuth.Service
                 try
                 {
                     _audioCapture.OnAudioDataAvailable += audioHandler;
+                    if (string.IsNullOrEmpty(_audioCapture.ActiveDeviceName))
+                    {
+                        try { _audioCapture.SelectCaptureDevice(); } catch { }
+                    }
                     if (!_audioCapture.IsCapturing)
                     {
                         _audioCapture.Start();
@@ -550,7 +561,7 @@ namespace VoiceAuth.Service
                         hadVoice = speechDetected;
                     }
 
-                    if (!hadVoice || pcmBytes.Length < 3200)
+                    if (pcmBytes.Length < 3200 || (!hadVoice && pcmBytes.Length < 16000))
                     {
                         pushResult("AUTH:FAILED:NO_SPEECH");
                         return;

@@ -66,9 +66,9 @@ if not "%PYTHON_EXE%"=="" (
 )
 reg add "HKLM\SOFTWARE\VoiceAuthentication" /v "InstallDir" /t REG_SZ /d "%INSTALL_DIR%" /f >nul 2>&1
 
-rem Register service under LocalSystem with Automatic boot startup
+rem Register service under LocalSystem with Automatic boot startup (after Windows Audio services)
 echo [INFO] Registering service with Windows Service Control Manager...
-sc create "%SERVICE_NAME%" binPath= "\"%SERVICE_EXE%\"" start= auto DisplayName= "%DISPLAY_NAME%" obj= "LocalSystem"
+sc create "%SERVICE_NAME%" binPath= "\"%SERVICE_EXE%\"" start= auto depend= AudioSrv/AudioEndpointBuilder DisplayName= "%DISPLAY_NAME%" obj= "LocalSystem"
 if %ERRORLEVEL% neq 0 (
     echo [ERROR] sc create failed with error code %ERRORLEVEL%.
     exit /b %ERRORLEVEL%

@@ -128,9 +128,9 @@ class HeadlessAuthWorker:
                 _log_diag(f"REJECT: NO_SPEECH (vad={result.speech_detected}, samples={len(result.float_data)})")
                 return _record_and_return("FAIL:NO_SPEECH", tpl_count)
 
-            # 1. Single speaker / overlap guard (high threshold to avoid false room-echo rejection)
+            # 1. Log overlap telemetry without falsely rejecting single-speaker room echo/fan noise
             is_overlapped, ov_score = detect_voice_overlap(result.float_data, sample_rate=16000)
-            if is_overlapped and ov_score > 0.78:
+            if is_overlapped and ov_score > 0.99:
                 _log_diag(f"REJECT: MULTI_VOICE (score={ov_score:.3f})")
                 return _record_and_return("FAIL:MULTI_VOICE", tpl_count)
 
