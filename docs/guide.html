@@ -106,7 +106,7 @@
           <div>
             <strong>Save Unlock Password (<span class="mono-tag">Password Vault</span>) &amp; Try <span class="mono-tag">Win + L</span></strong>
             <p style="color:var(--muted); font-size:0.9rem;">
-              Enter your Windows account password in <strong>Password Vault</strong> so Windows 11 LogonUI can sign you in locally after voice verification succeeds. Press <strong>Win + L</strong>, select <strong>Voice Authentication</strong> under Sign-in options, and speak your passphrase clearly.
+              Enter your Windows account password in <strong>Password Vault</strong> so Windows 11 LogonUI can sign you in locally after voice verification succeeds. Use the real account password, not your Windows Hello PIN: voice unlock submits an <span class="mono-tag">msv1_0</span> logon to Windows LSA, and a PIN cannot be submitted that way (see <a href="#pin-vs-password">Windows Hello PIN vs Password unlock</a> in the FAQ below). Press <strong>Win + L</strong>, select <strong>Voice Authentication</strong> under Sign-in options, and speak your passphrase clearly.
             </p>
           </div>
         </li>
@@ -158,6 +158,36 @@
         <div class="card">
           <h3>Locked out after 3 failed attempts?</h3>
           <p>After 3 failed voice checks, Windows Hello safely stops listening for that lock screen session. Simply click the <strong>PIN</strong> or <strong>Password</strong> icon under Sign-in options to log in immediately with zero data loss.</p>
+        </div>
+        <div class="card" id="pin-vs-password">
+          <h3>Windows Hello PIN vs Password: why voice unlock needs your password</h3>
+          <p>
+            VoiceAuth sits next to PIN and Password under Sign-in options, but after your voice check passes, the Voice Authentication tile still has to hand Windows a logon it can submit to the Local Security Authority (LSA). It does this with the <span class="mono-tag">msv1_0</span> package (<span class="mono-tag">MSV1_0_INTERACTIVE_LOGON</span>, packed by <span class="mono-tag">CredPackAuthenticationBufferW</span>), which contains a username/domain plus the account <strong>password</strong>. A Windows Hello PIN is checked by Windows Hello itself, not by <span class="mono-tag">msv1_0</span>, so a PIN alone cannot be packed into that logon, and Windows rejects a PIN typed in as a password. Your PIN is not removed: it stays available as a backup sign-in option. It just cannot be the secret the voice tile submits.
+          </p>
+          <p style="color:var(--muted); font-size:0.9rem; margin-top:10px;">Save the right secret in the <strong>Password Vault</strong> tab:</p>
+          <ol style="margin:6px 0 0 1.2rem; color:var(--muted); font-size:0.9rem;">
+            <li>Open the <strong>Password Vault</strong> tab (<strong>DPAPI Windows Password Vault</strong>).</li>
+            <li>Under <strong>Credential Type</strong>, keep <strong>Windows Password</strong> selected (the default). Do not pick <strong>Windows Hello PIN</strong> for voice unlock: the tab itself warns that Windows LSA may require your account password, especially on Microsoft Account logins.</li>
+            <li>Confirm the pre-filled <strong>Windows Username</strong>.</li>
+            <li>Enter your real <strong>Windows / Microsoft Account Password</strong>, then re-enter it under <strong>Confirm Windows Password</strong> (tick <strong>Show password characters</strong> only while you check what you typed). For a Microsoft Account this is the Microsoft Account password, not the PIN.</li>
+            <li>Click <strong>Encrypt &amp; Save to DPAPI Vault</strong> and wait for <em>Vault Status: Encrypted credential (service/vault.dat) is saved.</em> The secret is encrypted locally via Windows <span class="mono-tag">CryptProtectData</span> (DPAPI) and is never stored in plaintext.</li>
+            <li>Press <span class="mono-tag">Win + L</span>, select <strong>Voice Authentication</strong>, and speak your passphrase.</li>
+          </ol>
+          <p style="color:var(--muted); font-size:0.9rem; margin-top:10px;">
+            If saving is rejected with <em>Windows rejected this password</em>, you most likely entered the PIN or a mistyped password: switch back to <strong>Windows Password</strong> mode and save the real account password. If you later change your Windows or Microsoft Account password, save the new one in <strong>Password Vault</strong> again.
+          </p>
+        </div>
+        <div class="card">
+          <h3>What is <span class="mono-tag">DevicePasswordLessBuildVersion = 0</span>?</h3>
+          <p>
+            On a PIN-only (passwordless) device, Windows can block password sign-in entirely, which would also block the <span class="mono-tag">msv1_0</span> password logon the voice tile submits. Setting the DWORD value <span class="mono-tag">DevicePasswordLessBuildVersion = 0</span> under <span class="mono-tag">HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device</span> allows the password sign-in path on the device again, while your PIN and other Windows Hello options remain available as backup.
+          </p>
+          <p style="color:var(--muted); font-size:0.9rem; margin-top:10px;">
+            You normally do not set this yourself: the installer (and <span class="mono-tag">register_provider.bat</span> when registering the lock screen tile) already sets it to <strong>0</strong> for you. If you are repairing an existing install, run this once from an Administrator command prompt, then save your password in <strong>Password Vault</strong> as described above (the registry value only permits password logon, it does not replace the password):
+          </p>
+          <p style="color:var(--muted); font-size:0.9rem; margin-top:10px;">
+            <code style="overflow-wrap:anywhere;">reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device" /v "DevicePasswordLessBuildVersion" /t REG_DWORD /d 0 /f</code>
+          </p>
         </div>
       </div>
     </section>
