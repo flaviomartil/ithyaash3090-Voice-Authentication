@@ -904,6 +904,25 @@ namespace VoiceAuth.Service
 
         #endregion
 
+        /// <summary>
+        /// Computes the RMS (Root Mean Square) energy of 16-bit signed PCM audio data.
+        /// </summary>
+        /// <param name="pcmBytes">16-bit signed PCM byte array (interleaved mono or stereo).</param>
+        /// <param name="sampleCount">Number of audio samples (pcmBytes.Length / 2 for mono, / (2*channels) for stereo).</param>
+        /// <returns>RMS value in the range [0.0, 1.0], where 0.0 is silence and 1.0 is maximum amplitude.</returns>
+        public static double ComputeRms16BitPcm(byte[] pcmBytes, int sampleCount)
+        {
+            if (pcmBytes == null || pcmBytes.Length < sampleCount * 2) return 0.0;
+            double sumSq = 0.0;
+            for (int i = 0; i < sampleCount * 2; i += 2)
+            {
+                short sample = (short)(pcmBytes[i] | (pcmBytes[i + 1] << 8));
+                double norm = sample / 32768.0;
+                sumSq += norm * norm;
+            }
+            return sampleCount > 0 ? Math.Sqrt(sumSq / sampleCount) : 0.0;
+        }
+
         #region Self-Test & Benchmark Runner
 
         public static int RunSelfTest()

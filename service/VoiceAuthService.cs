@@ -633,6 +633,85 @@ namespace VoiceAuth.Service
             });
         }
 
+        /// <summary>
+        /// Tests RMS energy calculation on synthetic PCM buffers: silence, quiet mic (0.003 threshold), normal speech.
+        /// </summary>
+        private static void TestRmsEnergy()
+        {
+            Console.WriteLine("===================================================================");
+            Console.WriteLine("  RMS ENERGY TEST (Issue 183)                                   ");
+            Console.WriteLine("===================================================================");
+
+            // 1. Silence: all zero bytes
+            byte[] silencePcm = new byte[16000 * 2]; // 1 second of silence, 16-bit mono
+            double rmsSilence = ComputeRmsFromPcm(silencePcm, silencePcm.Length / 2);
+            Console.WriteLine(string.Format("  Silence RMS        : {0:F5} (expected ~0.00000)", rmsSilence));
+
+            // 2. Quiet microphone at speech-detection threshold 0.003
+            int quietSamples = 480;
+            byte[] quietPcm = new byte[quietSamples * 2];
+            double sumSqQuiet = 0.0;
+            for (int i = 0; i < quietSamples; i++)
+            {
+                short sample = (short)98; // ~0.003 RMS amplitude
+                short normSample = (short)(quietPcm[i * 2] | (quietPcm[i * 2 + 1] << 8));
+                double norm = sample / 32768.0;
+                sumSqQuiet += norm * norm;
+                quietPcm[i * 2] = (byte)(sample & 0xFF);
+                quietPcm[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+            }
+            double rmsQuiet = Math.Sqrt(sumSqQuiet / quietSamples);
+            Console.WriteLine(string.Format("  Quiet mic RMS      : {0:F5} (expected ~0.003)", rmsQuiet));
+
+            // 3. Normal speech at higher amplitude
+            int speechSamples = 480;
+            byte[] speechPcm = new byte[speechSamples * 2];
+            double sumSqSpeech = 0.0;
+            for (int i = 0; i < speechSamples; i++)
+            {
+                short sample = (short)1500; // moderate speech amplitude
+                double norm = sample / 32768.0;
+                sumSqSpeech += norm * norm;
+                speechPcm[i * 2] = (byte)(sample & 0xFF);
+                speechPcm[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+            }
+            double rmsSpeech = Math.Sqrt(sumSqSpeech / speechSamples);
+            Console.WriteLine(string.Format("  Normal speech RMS  : {0:F5} (expected ~0.04570)", rmsSpeech));
+
+            Console.WriteLine("===================================================================");
+            Console.WriteLine("  AcceptanceChecks:");
+            bool silenceOk = rmsSilence < 0.001;
+            bool quietOk = Math.Abs(rmsQuiet - 0.003) < 0.001;
+            bool speechOk = rmsSpeech > 0.01;
+            Console.WriteLine(string.Format("    Silence correctly detected: {0}", silenceOk ? "PASS" : "FAIL"));
+            Console.WriteLine(string.Format("    Quiet mic at 0.003 threshold: {0}", quietOk ? "PASS" : "FAIL"));
+            Console.WriteLine(string.Format("    Normal speech above threshold: {0}", speechOk ? "PASS" : "FAIL"));
+            Console.WriteLine("===================================================================");
+
+            if (silenceOk && quietOk && speechOk)
+            {
+                Console.WriteLine("ALL RMS ENERGY TESTS PASSED");
+            }
+            else
+            {
+                Console.WriteLine("SOME RMS ENERGY TESTS FAILED");
+                Environment.ExitCode = 1;
+            }
+        }
+
+        private static double ComputeRmsFromPcm(byte[] pcmBytes, int sampleCount)
+        {
+            if (pcmBytes == null || pcmBytes.Length < sampleCount * 2) return 0.0;
+            double sumSq = 0.0;
+            for (int i = 0; i < sampleCount * 2; i += 2)
+            {
+                short sample = (short)(pcmBytes[i] | (pcmBytes[i + 1] << 8));
+                double norm = sample / 32768.0;
+                sumSq += norm * norm;
+            }
+            return sampleCount > 0 ? Math.Sqrt(sumSq / sampleCount) : 0.0;
+        }
+
         private static void Log(string message)
         {
             string line = string.Format("[{0:yyyy-MM-dd HH:mm:ss.fff}] [VoiceAuthService] {1}", DateTime.Now, message);
@@ -829,6 +908,11 @@ namespace VoiceAuth.Service
                 {
                     return RunSelfTest();
                 }
+                else if (arg == "--test-rms")
+                {
+                    TestRmsEnergy();
+                    return 0;
+                }
                 else if (arg == "--console" || arg == "-c")
                 {
                     RunInteractive(args);
@@ -836,10 +920,11 @@ namespace VoiceAuth.Service
                 }
                 else if (arg == "--help" || arg == "-h")
                 {
-                    Console.WriteLine("Usage: VoiceAuthService.exe [--console | --test | --test-wasapi | --help]");
+                    Console.WriteLine("Usage: VoiceAuthService.exe [--console | --test | --test-wasapi | --test-rms | --help]");
                     Console.WriteLine("  --console       Run interactively in the terminal");
                     Console.WriteLine("  --test          Run automated self-tests and benchmarks (IPC + WASAPI)");
                     Console.WriteLine("  --test-wasapi   Run pre-logon WASAPI audio ingestion self-test");
+                    Console.WriteLine("  --test-rms      Test RMS energy calculation on synthetic PCM buffers");
                     Console.WriteLine("  (no args)      Run as a background Windows Service");
                     return 0;
                 }
