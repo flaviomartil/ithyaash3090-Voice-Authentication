@@ -551,16 +551,49 @@ function initPortalModalsAndActions() {
   const footEl = document.getElementById("portal-modal-foot");
   const closeBtn = document.getElementById("portal-modal-close");
 
-  function closeModal() {
-    if (modal) modal.classList.remove("open");
+  let lastTrigger = null;
+
+  if (modal && !modal.classList.contains("open")) {
+    modal.setAttribute("aria-hidden", "true");
   }
 
-  function openModal(title, bodyHtml, footHtml) {
+  function closeModal() {
+    if (!modal || !modal.classList.contains("open")) return;
+    modal.classList.remove("open");
+    modal.setAttribute("aria-hidden", "true");
+    const trigger = lastTrigger;
+    lastTrigger = null;
+    if (
+      trigger &&
+      typeof trigger.focus === "function" &&
+      (typeof document.contains !== "function" || document.contains(trigger))
+    ) {
+      trigger.focus();
+    }
+  }
+
+  function openModal(title, bodyHtml, footHtml, trigger) {
     if (!modal || !titleEl || !bodyEl || !footEl) return;
+    // Remember the element that opened the modal so closing it
+    // (via Escape, Close, or a backdrop click) can restore focus
+    // to the trigger button for keyboard users.
+    if (trigger) {
+      lastTrigger = trigger;
+    } else if (
+      document.activeElement &&
+      document.activeElement !== document.body &&
+      !modal.contains(document.activeElement)
+    ) {
+      lastTrigger = document.activeElement;
+    }
     titleEl.textContent = title;
     bodyEl.innerHTML = bodyHtml;
     footEl.innerHTML = footHtml;
     modal.classList.add("open");
+    modal.removeAttribute("aria-hidden");
+    if (closeBtn && typeof closeBtn.focus === "function") {
+      closeBtn.focus();
+    }
   }
 
   if (closeBtn) closeBtn.addEventListener("click", closeModal);
@@ -569,9 +602,14 @@ function initPortalModalsAndActions() {
       if (e.target === modal) closeModal();
     });
   }
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeModal();
-  });
+  function onEscapeKeydown(e) {
+    if (e.key === "Escape" || e.key === "Esc" || e.keyCode === 27 || e.which === 27) {
+      closeModal();
+    }
+  }
+  document.addEventListener("keydown", onEscapeKeydown);
+  if (typeof window !== "undefined") window.addEventListener("keydown", onEscapeKeydown);
+  if (modal) modal.addEventListener("keydown", onEscapeKeydown);
 
   document.querySelectorAll("[data-release-notes]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -593,7 +631,7 @@ function initPortalModalsAndActions() {
         ${rel.exeUrl && rel.zipUrl ? `<a class="btn btn-secondary btn-sm" href="${rel.zipUrl}" download="VoiceAuth-Win11-Setup-${ver}.zip">Portable ZIP</a>` : ""}
         <a class="btn btn-primary btn-sm" href="${primaryUrl}" download="${primaryDownload}">${primaryLabel}</a>
       `;
-      openModal(`Release Notes — ${rel.title}`, bodyHtml, footHtml);
+      openModal(`Release Notes — ${rel.title}`, bodyHtml, footHtml, btn);
     });
   });
 
@@ -608,7 +646,8 @@ function initPortalModalsAndActions() {
 python -m unittest discover -s enrollment_app -p "test_*.py"
 git commit -am "feat: describe change"
 git push -u origin feat/your-change</pre>`,
-          `<button class="btn btn-primary btn-sm" type="button" id="copy-branch-cmd-btn">Copy Branch Command</button>`
+          `<button class="btn btn-primary btn-sm" type="button" id="copy-branch-cmd-btn">Copy Branch Command</button>`,
+          btn
         );
         const cp = document.getElementById("copy-branch-cmd-btn");
         if (cp) {
@@ -640,7 +679,7 @@ git push -u origin feat/your-change</pre>`,
         }
       }
       const escaped = content.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      openModal(key, `<pre>${escaped}</pre>`, `<button class="btn btn-secondary btn-sm" type="button" id="modal-done-btn">Done</button>`);
+      openModal(key, `<pre>${escaped}</pre>`, `<button class="btn btn-secondary btn-sm" type="button" id="modal-done-btn">Done</button>`, btn);
       const doneBtn = document.getElementById("modal-done-btn");
       if (doneBtn) doneBtn.addEventListener("click", closeModal);
     });
