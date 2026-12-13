@@ -1160,14 +1160,15 @@ class EnrollmentWizardView(ctk.CTkFrame):
 
     def _handle_stream_error(self, error_msg: str):
         """Restore button labels and recording state cleanly when input stream opening fails."""
+        from enrollment_app.mic_config import friendly_microphone_open_error
         from enrollment_app.theme import PALETTE
 
         self.is_recording = False
         self._sync_passphrase_entry_state()
         if hasattr(self, "vad_pill"):
-            self.vad_pill.configure(text="MIC IDLE", fg_color=PALETTE["card"], text_color=PALETTE["text_muted"])
+            self.vad_pill.configure(text="MIC IDLE", fg_color=PALETTE["bg_card_alt"], text_color=PALETTE["text_muted"])
         self.instruction_label.configure(
-            text=f"Microphone error: {error_msg}",
+            text=f"Microphone error: {friendly_microphone_open_error(error_msg)}",
             text_color="firebrick",
         )
         if len(self.engine.takes) >= self.engine.target_takes:
@@ -1526,8 +1527,11 @@ class EnrollmentWizardView(ctk.CTkFrame):
                     recognizer=self.phrase_recognizer,
                 )
             except Exception as exc:
+                from enrollment_app.mic_config import friendly_microphone_open_error, is_microphone_permission_denied
+
                 self.is_recording = False
-                result = {"ok": False, "detail": f"Microphone test failed: {exc}"}
+                detail = friendly_microphone_open_error(exc) if is_microphone_permission_denied(exc) else str(exc)
+                result = {"ok": False, "detail": f"Microphone test failed: {detail}"}
 
             def _ui():
                 self.verify_button.configure(state="normal", text="Test Voice Match")
@@ -1630,8 +1634,11 @@ class EnrollmentWizardView(ctk.CTkFrame):
                     ok = True
                     msg = f"Added modulation sample! Voiceprint now stores {updated['takes_count']} owner templates."
             except Exception as exc:
+                from enrollment_app.mic_config import friendly_microphone_open_error, is_microphone_permission_denied
+
                 self.is_recording = False
-                msg = f"Unable to add sample: {exc}"
+                detail = friendly_microphone_open_error(exc) if is_microphone_permission_denied(exc) else str(exc)
+                msg = f"Unable to add sample: {detail}"
 
             def _ui():
                 self.add_sample_button.configure(state="normal", text="Add Sample (+1)")

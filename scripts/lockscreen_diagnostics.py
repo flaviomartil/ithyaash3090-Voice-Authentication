@@ -285,6 +285,7 @@ def probe_best_working_mic(candidate_indices: Optional[List[int]] = None) -> Mic
     if candidate_indices is None:
         candidate_indices = [i for i, d in enumerate(devices) if d.get("max_input_channels", 0) > 0]
 
+    last_err = None
     for idx in candidate_indices:
         if idx is None or not (0 <= idx < len(devices)):
             continue
@@ -306,9 +307,21 @@ def probe_best_working_mic(candidate_indices: Optional[List[int]] = None) -> Mic
                     stream.close()
                 except Exception:
                     pass
-        except Exception:
+        except Exception as exc:
+            last_err = exc
             continue
 
+    if last_err is not None:
+        try:
+            from enrollment_app.mic_config import (
+                friendly_microphone_open_error,
+                is_microphone_permission_denied,
+            )
+
+            if is_microphone_permission_denied(last_err):
+                return MicProbeResult(False, None, "", 0, friendly_microphone_open_error(last_err))
+        except Exception:
+            pass
     return MicProbeResult(False, None, "", 0, "No working input microphone responded to stream probe.")
 
 

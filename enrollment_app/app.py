@@ -20,6 +20,13 @@ if BASE_DIR not in sys.path:
 import customtkinter as ctk
 import sounddevice as sd
 
+from enrollment_app.mic_config import (
+    MICROPHONE_ACCESS_DENIED_MESSAGE,
+    WINDOWS_MICROPHONE_SETTINGS_URI,
+    friendly_microphone_open_error,
+    is_microphone_permission_denied,
+    open_windows_microphone_settings,
+)
 from enrollment_app.theme import PALETTE, font
 from scripts.lockscreen_diagnostics import DiagnosticsReport, run_preflight_diagnostics
 
@@ -161,8 +168,14 @@ def _is_device_stream_supported(device_idx: Optional[int], dev_info: dict) -> bo
     return False
 
 
-def query_input_devices() -> Tuple[List[str], List[Optional[int]]]:
-    """Enumerate supported microphone input devices on the user's laptop via sounddevice."""
+def query_input_devices_with_status() -> Tuple[List[str], List[Optional[int]], Optional[str]]:
+    """Enumerate input devices, returning a friendly error message instead of raising.
+
+    When Windows Privacy Settings deny microphone access (or any other mic-open
+    failure occurs), the third return value carries an actionable fallback
+    message directing the user to Settings > Privacy & security > Microphone
+    (Issue 184). This function never propagates an audio exception.
+    """
     try:
         devices = sd.query_devices()
         hostapis = sd.query_hostapis()
@@ -174,9 +187,17 @@ def query_input_devices() -> Tuple[List[str], List[Optional[int]]]:
             if idx is not None and 0 <= idx < len(devices) and _is_device_stream_supported(idx, devices[idx]):
                 verified_names.append(label)
                 verified_indices.append(idx)
-        return (verified_names, verified_indices) if verified_indices else (names, indices)
-    except Exception:
-        return [], []
+        if verified_indices:
+            return verified_names, verified_indices, None
+        return names, indices, None
+    except Exception as exc:
+        return [], [], friendly_microphone_open_error(exc)
+
+
+def query_input_devices() -> Tuple[List[str], List[Optional[int]]]:
+    """Enumerate supported microphone input devices on the user's laptop via sounddevice."""
+    names, indices, _error = query_input_devices_with_status()
+    return names, indices
 
 
 class OverviewView(ctk.CTkFrame):
@@ -428,6 +449,11 @@ class OverviewView(ctk.CTkFrame):
 
     def _update_mic_banner(self):
         from enrollment_app.mic_config import load_mic_profile
+        # Issue 184: OS-level mic denial gets the actionable Privacy Settings fallback.
+        mic_error = getattr(self.app, "microphone_error_message", None)
+        if mic_error:
+            self.mic_summary_label.configure(text=f"Active Microphone: {mic_error}", text_color=PALETTE["warning"])
+            return
         saved = load_mic_profile()
         if saved and saved.device_label:
             tag = "Verified" if saved.tested_ok else "Saved"
@@ -437,6 +463,11 @@ class OverviewView(ctk.CTkFrame):
             )
         elif self.app.device_names:
             self.mic_summary_label.configure(text=f"Active Microphone (Default): {self.app.device_names[0]}")
+        else:
+            self.mic_summary_label.configure(
+                text="Active Microphone: No microphone found. Connect a microphone, then click Refresh Checks.",
+                text_color=PALETTE["warning"],
+            )
 
     def _apply_report(self, report: DiagnosticsReport):
         self.refresh_btn.configure(state="normal", text="Refresh Checks")
@@ -611,6 +642,7 @@ class EnrollmentApp(ctk.CTk):
                 pass
 
         from enrollment_app.mic_config import resolve_preferred_device_index
+        self.microphone_error_message: Optional[str] = None
         self.device_names, self.device_indices = self.get_input_devices()
         self.selected_device_index: Optional[int] = resolve_preferred_device_index(self.device_names, self.device_indices)
 
@@ -853,7 +885,30 @@ class EnrollmentApp(ctk.CTk):
         self.quit_application()
 
     def get_input_devices(self) -> Tuple[List[str], List[Optional[int]]]:
-        return query_input_devices()
+        names, indices, error = query_input_devices_with_status()
+        self.microphone_error_message = error
+        return names, indices
+
+    def report_callback_exception(self, exc_type, exc_value, exc_tb):
+        """Tk callback guard (Issue 184): mic permission denial shows the friendly
+        Privacy Settings fallback instead of an unhandled traceback."""
+        if is_microphone_permission_denied(exc_value):
+            self.microphone_error_message = friendly_microphone_open_error(exc_value)
+            try:
+                self.set_global_status("Microphone Access Denied", False)
+            except Exception:
+                pass
+            try:
+                overview = self._views.get("overview") if hasattr(self, "_views") else None
+                if isinstance(overview, OverviewView):
+                    overview._update_mic_banner()
+            except Exception:
+                pass
+            return
+        try:
+            return super().report_callback_exception(exc_type, exc_value, exc_tb)
+        except Exception:
+            return None
 
     def _apply_win11_rounded_corners(self):
         """Enable native Windows 11 DWM rounded corners on borderless tray popup."""

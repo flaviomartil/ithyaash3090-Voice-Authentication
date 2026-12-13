@@ -118,11 +118,13 @@ def run_live_mic_test(
             eval_rate = actual_rate
         return evaluate_mic_signal(raw, sample_rate=eval_rate)
     except Exception as exc:
+        from enrollment_app.mic_config import friendly_microphone_open_error
+
         return MicPreTestResult(
             ok=False,
             status_code="STREAM_ERROR",
             peak_amplitude=0.0,
             rms_level=0.0,
             sample_rate=0,
-            message=f"Unable to open microphone ({exc}). Please pick another device.",
+            message=friendly_microphone_open_error(exc),
         )
