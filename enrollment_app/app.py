@@ -11,6 +11,8 @@ import os
 import subprocess
 import sys
 import threading
+import time
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -179,6 +181,63 @@ def query_input_devices() -> Tuple[List[str], List[Optional[int]]]:
         return [], []
 
 
+LOCK_SCREEN_PIPE_PATH = r"\\.\pipe\VoiceAuthPipe"
+PIPE_OFFLINE_HINT = "Offline - VoiceAuthService is stopped. Start VoiceAuthService and try again."
+
+
+@dataclass
+class LockScreenPipePingResult:
+    """Result of one CMD:STATUS round-trip against the Lock Screen named pipe."""
+
+    ok: bool
+    response: str = ""
+    latency_ms: Optional[float] = None
+    detail: str = ""
+
+
+def ping_lock_screen_pipe(pipe_path: str = LOCK_SCREEN_PIPE_PATH) -> LockScreenPipePingResult:
+    """Ping VoiceAuthService over the named pipe with CMD:STATUS and measure round-trip latency."""
+    try:
+        t0 = time.perf_counter()
+        with open(pipe_path, "r+b", buffering=0) as pipe:
+            pipe.write(b"CMD:STATUS\n")
+            resp = pipe.readline().decode("utf-8", errors="replace").strip()
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+    except (FileNotFoundError, NotADirectoryError):
+        return LockScreenPipePingResult(ok=False, detail=PIPE_OFFLINE_HINT)
+    except PermissionError:
+        return LockScreenPipePingResult(
+            ok=False,
+            detail="Offline - pipe access denied. Reinstall or restart VoiceAuthService and try again.",
+        )
+    except OSError:
+        return LockScreenPipePingResult(ok=False, detail=PIPE_OFFLINE_HINT)
+    except Exception as exc:  # keep the diagnostic button from crashing the UI thread
+        return LockScreenPipePingResult(ok=False, detail=f"Pipe test failed: {exc}")
+
+    if resp == "STATUS:READY":
+        return LockScreenPipePingResult(
+            ok=True,
+            response=resp,
+            latency_ms=latency_ms,
+            detail=f"STATUS:READY ({latency_ms:.2f} ms)",
+        )
+    return LockScreenPipePingResult(
+        ok=False,
+        response=resp,
+        latency_ms=latency_ms,
+        detail=f"Unexpected response: {resp or 'empty'}",
+    )
+
+
+def format_lock_screen_pipe_result(result: LockScreenPipePingResult) -> str:
+    """Format a pipe ping result for the Overview status label."""
+    if result.ok:
+        latency = result.latency_ms if result.latency_ms is not None else 0.0
+        return f"Lock Screen Pipe: STATUS:READY ({latency:.2f} ms)"
+    return f"Lock Screen Pipe: {result.detail or PIPE_OFFLINE_HINT}"
+
+
 class OverviewView(ctk.CTkFrame):
     """Home dashboard displaying live Windows 11 Lock Screen readiness and quick actions."""
 
@@ -187,6 +246,7 @@ class OverviewView(ctk.CTkFrame):
         self.app = app_controller
         self._row_widgets: Dict[str, Tuple[ctk.CTkLabel, ctk.CTkLabel, ctk.CTkLabel]] = {}
         self._pending_update = None
+        self._last_pipe_ping_result: Optional[LockScreenPipePingResult] = None
         self._build_ui()
         self.refresh_diagnostics()
         self.check_updates_async(silent=True)
@@ -308,7 +368,31 @@ class OverviewView(ctk.CTkFrame):
             font=font(12),
             text_color=PALETTE["text_secondary"],
         )
-        self.mic_summary_label.pack(fill="x", padx=16, pady=(2, 12))
+        self.mic_summary_label.pack(fill="x", padx=16, pady=(2, 6))
+
+        pipe_row = ctk.CTkFrame(self.checks_card, fg_color="transparent")
+        pipe_row.pack(fill="x", padx=16, pady=(0, 12))
+
+        self.pipe_test_btn = ctk.CTkButton(
+            pipe_row,
+            text="Test Lock Screen Pipe (STATUS)",
+            width=230,
+            height=34,
+            fg_color=PALETTE["bg_card_alt"],
+            hover_color=PALETTE["border"],
+            font=font(12, "bold"),
+            command=self.test_lock_screen_pipe,
+        )
+        self.pipe_test_btn.pack(side="left")
+
+        self.pipe_status_label = ctk.CTkLabel(
+            pipe_row,
+            text="Lock Screen Pipe: not tested yet.",
+            anchor="w",
+            font=font(12),
+            text_color=PALETTE["text_secondary"],
+        )
+        self.pipe_status_label.pack(side="left", fill="x", expand=True, padx=(12, 0))
 
         actions = ctk.CTkFrame(self, fg_color="transparent")
         actions.pack(fill="x")
@@ -352,6 +436,32 @@ class OverviewView(ctk.CTkFrame):
                 pass
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def test_lock_screen_pipe(self):
+        """Ping VoiceAuthService with CMD:STATUS in the background and show live round-trip latency."""
+        self.pipe_test_btn.configure(state="disabled", text="Testing...")
+        self.pipe_status_label.configure(
+            text="Pinging VoiceAuthPipe (CMD:STATUS)...",
+            text_color=PALETTE["text_secondary"],
+        )
+
+        def _worker():
+            result = ping_lock_screen_pipe()
+            try:
+                if self.winfo_exists():
+                    self.after(0, lambda: self._apply_pipe_ping_result(result))
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_pipe_ping_result(self, result: LockScreenPipePingResult):
+        self._last_pipe_ping_result = result
+        self.pipe_test_btn.configure(state="normal", text="Test Lock Screen Pipe (STATUS)")
+        self.pipe_status_label.configure(
+            text=format_lock_screen_pipe_result(result),
+            text_color=PALETTE["success"] if result.ok else PALETTE["warning"],
+        )
 
     def check_updates_async(self, silent: bool = False):
         """Check GitHub Releases in background for any version newer than local VERSION."""

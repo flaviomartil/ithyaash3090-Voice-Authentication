@@ -123,6 +123,103 @@ class TestFluentShell(unittest.TestCase):
         self.assertFalse(app._is_maximized)
         self.assertEqual(app._restore_bounds, (1060, 720, 100, 80))
 
+    def test_lock_screen_pipe_ping_reports_ready_with_latency(self):
+        from unittest.mock import patch
+
+        from enrollment_app.app import format_lock_screen_pipe_result, ping_lock_screen_pipe
+
+        class _FakePipe:
+            def __init__(self):
+                self.written = b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def write(self, data):
+                self.written += data
+
+            def readline(self):
+                return b"STATUS:READY\n"
+
+        fake = _FakePipe()
+        with patch("builtins.open", return_value=fake):
+            result = ping_lock_screen_pipe()
+
+        self.assertEqual(fake.written, b"CMD:STATUS\n")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.response, "STATUS:READY")
+        self.assertIsNotNone(result.latency_ms)
+        self.assertGreaterEqual(result.latency_ms, 0.0)
+        text = format_lock_screen_pipe_result(result)
+        self.assertIn("STATUS:READY", text)
+        self.assertIn("ms", text)
+
+    def test_lock_screen_pipe_ping_reports_offline_when_service_stopped(self):
+        from unittest.mock import patch
+
+        from enrollment_app.app import format_lock_screen_pipe_result, ping_lock_screen_pipe
+
+        with patch("builtins.open", side_effect=FileNotFoundError):
+            result = ping_lock_screen_pipe()
+
+        self.assertFalse(result.ok)
+        self.assertIsNone(result.latency_ms)
+        text = format_lock_screen_pipe_result(result)
+        self.assertIn("Offline", text)
+        self.assertIn("VoiceAuthService is stopped", text)
+
+    def test_lock_screen_pipe_ping_reports_unexpected_response(self):
+        from unittest.mock import patch
+
+        from enrollment_app.app import format_lock_screen_pipe_result, ping_lock_screen_pipe
+
+        class _FakePipe:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def write(self, data):
+                pass
+
+            def readline(self):
+                return b"STATUS:WEIRD\n"
+
+        with patch("builtins.open", return_value=_FakePipe()):
+            result = ping_lock_screen_pipe()
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.response, "STATUS:WEIRD")
+        self.assertIn("STATUS:WEIRD", format_lock_screen_pipe_result(result))
+
+    def test_overview_apply_pipe_ping_result_updates_label_and_button(self):
+        from enrollment_app.app import LockScreenPipePingResult, OverviewView
+
+        class _DummyWidget:
+            def __init__(self):
+                self.kwargs = {}
+
+            def configure(self, **kwargs):
+                self.kwargs.update(kwargs)
+
+        view = object.__new__(OverviewView)
+        view.pipe_test_btn = _DummyWidget()
+        view.pipe_status_label = _DummyWidget()
+        view._apply_pipe_ping_result(
+            LockScreenPipePingResult(ok=True, response="STATUS:READY", latency_ms=1.25)
+        )
+
+        self.assertEqual(view.pipe_test_btn.kwargs["state"], "normal")
+        self.assertEqual(view.pipe_test_btn.kwargs["text"], "Test Lock Screen Pipe (STATUS)")
+        self.assertEqual(view.pipe_status_label.kwargs["text"], "Lock Screen Pipe: STATUS:READY (1.25 ms)")
+
+        view._apply_pipe_ping_result(LockScreenPipePingResult(ok=False, detail="Offline - VoiceAuthService is stopped."))
+        self.assertIn("Offline", view.pipe_status_label.kwargs["text"])
+
     def test_compute_responsive_geometry_scales_from_720p_to_4k(self):
         from enrollment_app.app import compute_responsive_geometry
 
